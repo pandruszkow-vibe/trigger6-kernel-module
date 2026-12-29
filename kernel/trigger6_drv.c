@@ -6245,6 +6245,7 @@ err_put:
 static void t6_usb_disconnect(struct usb_interface *intf)
 {
 	struct t6_device *t6 = usb_get_intfdata(intf);
+	unsigned int hi;
 
 	usb_set_intfdata(intf, NULL);
 	/* sysfs group removed automatically by devm */
@@ -6261,6 +6262,13 @@ static void t6_usb_disconnect(struct usb_interface *intf)
 
 	/*
 	 * Disconnect ordering:
+	 * 0. Report disconnected -- set stopping first so the connector
+	 *    callbacks stop reporting "connected" (they serve cached state),
+	 *    refresh the connector status and send the hotplug event while
+	 *    the device node still exists. Without this, Xorg's modesetting
+	 *    driver crashed (SIGSEGV) when the device vanished under an
+	 *    output it still believed was connected; an HDMI unplug, which
+	 *    reports disconnected first, is handled cleanly.
 	 * 1. Unplug -- waits for in-progress drm_dev_enter, blocks new ones
 	 * 2. Cancel async work -- reprobe/hotplug must not run after unplug
 	 * 3. Shutdown -- disables outputs (pipe_update guarded by drm_dev_enter)
@@ -6269,6 +6277,10 @@ static void t6_usb_disconnect(struct usb_interface *intf)
 	 * The sound card goes first: its work takes io_lock and sends USB.
 	 */
 	t6_audio_fini(t6);
+	WRITE_ONCE(t6->stopping, true);
+	for (hi = 0; hi < t6->output_count; hi++)
+		t6_update_connector_status(t6_get_head(t6, hi));
+	drm_kms_helper_hotplug_event(&t6->drm);
 	drm_dev_unplug(&t6->drm);
 	/* Wake any userspace readers blocked on framebuffer export */
 	t6_wake_all_export_waiters(t6);

@@ -29,6 +29,7 @@
 #include <linux/wait.h>
 #include <drm/drm_connector.h>
 #include <drm/drm_device.h>
+#include <drm/drm_drv.h>	/* drm_dev_is_unplugged() */
 #include <drm/drm_crtc.h>
 #include <drm/drm_plane.h>
 #include <drm/drm_encoder.h>
@@ -696,8 +697,18 @@ static inline bool t6_head_drm_scanout_enabled(const struct t6_head *head)
 
 static inline bool t6_head_runtime_connected(const struct t6_head *head)
 {
+	/*
+	 * Once teardown begins (stopping set, or the DRM device unplugged)
+	 * the cached monitor-present flag must no longer read as connected:
+	 * a connector that still reports connected with its full mode list
+	 * while the USB device is gone is what made Xorg's modesetting
+	 * driver crash (SIGSEGV) on unplug, unlike an HDMI unplug, which
+	 * reports disconnected first.
+	 */
 	return READ_ONCE(head->connected) &&
 	       !READ_ONCE(head->io_faulted) &&
+	       !READ_ONCE(head->t6->stopping) &&
+	       !drm_dev_is_unplugged(&head->t6->drm) &&
 	       t6_head_drm_scanout_enabled(head) &&
 	       !READ_ONCE(head->t6->io_faulted);
 }
